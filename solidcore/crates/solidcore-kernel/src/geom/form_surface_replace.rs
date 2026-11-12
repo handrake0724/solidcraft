@@ -221,6 +221,7 @@ mod tests {
             count: [2, 2],
             ctrl: controls.to_vec(),
             closed: [false; 2],
+            flat: None,
         };
         assert_eq!(maximum_height(&surface, &[], plane), Some(0.));
         assert!(inside(&points, &[plane], 0.));
@@ -250,6 +251,7 @@ mod tests {
             count: [2, 2],
             ctrl: vec![],
             closed: [false; 2],
+            flat: None,
         };
         assert!(!strictly_inside(&surface, &[Vec3::ZERO], &[], 0.));
     }

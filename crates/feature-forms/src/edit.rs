@@ -1071,6 +1071,7 @@ mod tests {
                     count: [3, 3],
                     ctrl,
                     closed: [false, false],
+                    flat: None,
                 }
             } else {
                 EvalSurface::Plane { origin: to_kernel(Vec3::Z * 2.0), du: to_kernel(Vec3::X), dv: to_kernel(Vec3::Y) }

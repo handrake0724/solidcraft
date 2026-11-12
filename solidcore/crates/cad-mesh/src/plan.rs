@@ -113,6 +113,9 @@ pub enum PlanSurface<'a> {
         ctrl: &'a [[f64; 4]],
         /// Whether it closes on itself along each direction.
         closed: [bool; 2],
+        /// The unit normal every point of a flat spline takes (its control points lie in one
+        /// plane), `None` for any other.
+        flat: Option<Vec3>,
     },
     /// `profile(u)` turned by the angle `v` (right-handed) about the axis through `origin`
     /// along the unit `axis`, then mapped by the affine `transform` (row-major 3×4); with
@@ -179,6 +182,9 @@ pub enum Surface {
         ctrl: Vec<[f64; 4]>,
         /// Whether it closes on itself along each direction.
         closed: [bool; 2],
+        /// The unit normal every point of a flat spline takes (its control points lie in one
+        /// plane), `None` for any other.
+        flat: Option<Vec3>,
     },
     /// `profile(u)` turned by the angle `v` about the axis through `origin` along the unit
     /// `axis`, then mapped by `transform` (row-major 3×4); with `swap` the parameters are
@@ -213,12 +219,14 @@ impl Surface {
                 count,
                 ctrl,
                 closed,
+                flat,
             } => PlanSurface::Nurbs {
                 degree: *degree,
                 knots: [&knots[0], &knots[1]],
                 count: *count,
                 ctrl,
                 closed: *closed,
+                flat: *flat,
             },
             Self::Revolved {
                 profile,

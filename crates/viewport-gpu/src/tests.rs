@@ -160,7 +160,7 @@ impl DisplayPlan for Plan {
         Some(match self.surfaces.get(i)? {
             Surface::Plane { origin, du, dv } => PlanSurface::Plane { origin: *origin, du: *du, dv: *dv },
             Surface::Nurbs { degree, knots, count, ctrl } => {
-                PlanSurface::Nurbs { degree: *degree, knots: [&knots[0], &knots[1]], count: *count, ctrl, closed: [false, false] }
+                PlanSurface::Nurbs { degree: *degree, knots: [&knots[0], &knots[1]], count: *count, ctrl, closed: [false, false], flat: None }
             }
         })
     }

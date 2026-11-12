@@ -63,13 +63,17 @@ pub mod tess {
 
     /// The plan representation of a fitted, nonperiodic spline patch.
     pub fn nurbs_surface(surface: &crate::bspline::NurbsSurface) -> EvalSurface {
-        EvalSurface::Nurbs {
-            degree: surface.degree(),
-            knots: surface.knots().clone(),
-            count: surface.count(),
-            ctrl: surface.homogeneous().iter().map(|p| [p.x, p.y, p.z, p.w]).collect(),
-            closed: [false, false],
+        // Nonperiodic: fitted, it never closes; flat or not as its control points lie.
+        let mut plan = EvalSurface::nurbs(
+            surface.degree(),
+            surface.knots().clone(),
+            surface.count(),
+            surface.homogeneous().iter().map(|p| [p.x, p.y, p.z, p.w]).collect(),
+        );
+        if let EvalSurface::Nurbs { closed, .. } = &mut plan {
+            *closed = [false, false];
         }
+        plan
     }
 }
 pub mod title_block;

@@ -735,9 +735,14 @@ fn pack(plans: &[&dyn DisplayPlan]) -> Result<PackedPlans> {
                 push3(&mut data, du);
                 push3(&mut data, dv);
             }
-            PlanSurface::Nurbs { degree, knots, count, ctrl, closed } => {
+            PlanSurface::Nurbs { degree, knots, count, ctrl, closed, flat } => {
                 head[0] = 1;
-                head[11] = u32::from(closed[0]) | (u32::from(closed[1]) << 1);
+                // Bit 2: flat, its normal at `extra`.
+                head[11] = u32::from(closed[0]) | (u32::from(closed[1]) << 1) | (u32::from(flat.is_some()) << 2);
+                if let Some(n) = flat {
+                    head[8] = word(data.len())?;
+                    push3(&mut data, n);
+                }
                 head[1] = word(degree[0])?;
                 head[2] = word(degree[1])?;
                 head[3] = word(count[0])?;

@@ -48,12 +48,14 @@ impl cad_mesh::DisplayPlan for TessPlan {
                 count,
                 ctrl,
                 closed,
+                flat,
             } => PlanSurface::Nurbs {
                 degree: *degree,
                 knots: [&knots[0], &knots[1]],
                 count: *count,
                 ctrl,
                 closed: *closed,
+                flat: flat.map(record_vec3),
             },
             EvalSurface::Revolved {
                 profile,
@@ -142,12 +144,14 @@ fn data_surfaces(surfaces: &[EvalSurface]) -> Vec<cad_mesh::plan::Surface> {
                 count,
                 ctrl,
                 closed,
+                flat,
             } => Surface::Nurbs {
                 degree: *degree,
                 knots: knots.clone(),
                 count: *count,
                 ctrl: ctrl.clone(),
                 closed: *closed,
+                flat: flat.map(record_vec3),
             },
             EvalSurface::Revolved {
                 profile,
@@ -190,12 +194,14 @@ fn eval_surfaces(surfaces: &[cad_mesh::plan::Surface]) -> Vec<EvalSurface> {
                 count,
                 ctrl,
                 closed,
+                flat,
             } => EvalSurface::Nurbs {
                 degree: *degree,
                 knots: knots.clone(),
                 count: *count,
                 ctrl: ctrl.clone(),
                 closed: *closed,
+                flat: flat.map(vec3),
             },
             Surface::Revolved {
                 profile,
@@ -570,10 +576,12 @@ impl TessPlan {
                     count,
                     ctrl,
                     closed,
+                    flat,
                 } => EvalSurface::Nurbs {
                     degree: *degree,
-                    // An affine map keeps a surface closed or open.
+                    // An affine map keeps a surface closed or open; a rotation a plane's normal unit.
                     closed: *closed,
+                    flat: flat.map(kvector),
                     knots: knots.clone(),
                     count: *count,
                     // Homogeneous: the translation scales with the weight.

@@ -392,8 +392,15 @@ fn plan_with_stations(
         // Its poles with no one normal, on the oriented triangles, by the kernel's evaluator
         // ([`crate::pole`]): a node per triangle where the normal turns, then the poles of
         // higher order and the normals they get.
-        crate::pole::split_turning(eval.kernel(), &mut fp, fb.reach);
-        let (poles, averaged) = crate::pole::plan_poles(fi, eval.kernel(), &fp, fb.reach);
+        // A flat spline has none: every node, a pole too, takes its plane's normal (the limit
+        // there, of a plate crumpled into a point by the last digits of its control points, can
+        // be tens of degrees off it).
+        let (poles, averaged) = if eval.flat().is_some() {
+            (Vec::new(), Vec::new())
+        } else {
+            crate::pole::split_turning(eval.kernel(), &mut fp, fb.reach);
+            crate::pole::plan_poles(fi, eval.kernel(), &fp, fb.reach)
+        };
         let mut stats = stats;
         stats.averaged_poles = averaged;
         Ok((Planned::Face(FacePlan { poles, ..fp }), stats))

@@ -529,6 +529,7 @@ mod tests {
             count,
             ctrl,
             closed: kept,
+            ..
         } = &s
         else {
             panic!("a spline")
