@@ -187,7 +187,7 @@ fn check_empty_tessellation(gpu: &TessGpu, plan: &Plan) {
     assert_eq!(mesh.index_count, 0);
     assert!(mesh._inputs[1].size() >= std::mem::size_of::<[u32; SURFACE_WORDS]>() as u64);
     assert!(mesh._inputs[2].size() >= std::mem::size_of::<f32>() as u64);
-    assert!(mesh._inputs[3].size() >= std::mem::size_of::<[u32; VERTEX_WORDS]>() as u64);
+    assert!(mesh.parameters.size() >= std::mem::size_of::<[u32; VERTEX_WORDS]>() as u64);
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     gpu.record(&mut encoder, &mesh);
     gpu.queue.submit([encoder.finish()]);
@@ -303,4 +303,175 @@ fn the_window_device_request_fits_the_adapter_and_opens() {
         assert_eq!(depth, wgpu::TextureFormat::Depth32FloatStencil8);
         assert!(view::reversed_depth(Some(depth)));
     }
+}
+
+/// The curvature map's per-pixel evaluation (`view/exact.wgsl`) gives the exact curvature (the
+/// kernel's `EvalSurface::curvature`: the largest principal one in magnitude, from the
+/// fundamental forms), here from an f64 point evaluation by the Cox–de Boor recursion and central
+/// differences, on a rational, doubly curved patch far from the origin (a ship's stern, 200 m
+/// along): the control points taken relative to their window keep f32's digits.
+#[test]
+fn the_curvature_map_evaluates_the_surface_as_the_cpu_does() {
+    let Some(gpu) = gpu() else { return };
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    if device.limits().max_storage_buffers_per_shader_stage < 4 {
+        eprintln!("skipping: no storage buffers");
+        return;
+    }
+    // Degree 3 × 2, 5 × 4 control points, weights off 1, a dome with a crease-free ridge.
+    let (nu, nv) = (5usize, 4usize);
+    let origin = [200_000.0, 50_000.0, 10_000.0];
+    let mut ctrl = Vec::new();
+    for j in 0..nv {
+        for i in 0..nu {
+            let (x, y) = (i as f64 * 3000.0, j as f64 * 2500.0);
+            let z = 900.0 * ((i as f64 - 2.0).powi(2) * 0.4 + (j as f64 - 1.5).powi(2) * 0.7) + 250.0 * (i * j) as f64;
+            let w = 1.0 + 0.15 * ((i + 2 * j) % 3) as f64;
+            ctrl.push([(x + origin[0]) * w, (y + origin[1]) * w, (z + origin[2]) * w, w]);
+        }
+    }
+    let knots_u = vec![0.0, 0.0, 0.0, 0.0, 4000.0, 9000.0, 9000.0, 9000.0, 9000.0];
+    let knots_v = vec![0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0];
+    let point = |u: f64, v: f64| nurbs_point([3, 2], [&knots_u, &knots_v], [nu, nv], &ctrl, u, v);
+    let surface = cad_mesh::plan::Surface::Nurbs {
+        degree: [3, 2],
+        knots: [knots_u.clone(), knots_v.clone()],
+        count: [nu, nv],
+        ctrl: ctrl.clone(),
+        closed: [false, false],
+        flat: None,
+    };
+    let plan = cad_mesh::plan::TessPlan { surfaces: vec![surface], ..Default::default() };
+    let packed = ok(pack(&[&plan]));
+    let mut q: Vec<[f32; 2]> = Vec::new();
+    for a in 0..9 {
+        for b in 0..9 {
+            q.push([9000.0 * (a as f32 + 0.5) / 9.0, (b as f32 + 0.5) / 9.0]);
+        }
+    }
+    let source = format!(
+        "{}\n{}\n{}\n{}",
+        crate::view::SHADER,
+        crate::pbr::SOURCE,
+        crate::view::EXACT_SHADER,
+        "@group(3) @binding(2) var<storage, read> ex_q: array<vec2<f32>>;
+@group(3) @binding(3) var<storage, read_write> ex_k: array<f32>;
+@compute @workgroup_size(1)
+fn ex_test(@builtin(global_invocation_id) g: vec3<u32>) { ex_k[g.x] = ex_curvature(ex_q[g.x], 0u); }"
+    );
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(source.into()) });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &module,
+        entry_point: Some("ex_test"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let bytes = |v: Vec<u32>| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    use wgpu::util::DeviceExt;
+    let storage = |contents: Vec<u8>, usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: &contents, usage });
+    let surfaces = storage(bytes(packed.surfaces.clone()), wgpu::BufferUsages::STORAGE);
+    let data = storage(bytes(packed.data.iter().map(|x| x.to_bits()).collect()), wgpu::BufferUsages::STORAGE);
+    let params = storage(bytes(q.iter().flat_map(|p| [p[0].to_bits(), p[1].to_bits()]).collect()), wgpu::BufferUsages::STORAGE);
+    let size = (q.len() * 4) as u64;
+    let out = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let read = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(3),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: surfaces.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: data.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: params.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 3, resource: out.as_entire_binding() },
+        ],
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(3, &bind, &[]);
+        pass.dispatch_workgroups(q.len() as u32, 1, 1);
+    }
+    enc.copy_buffer_to_buffer(&out, 0, &read, 0, size);
+    queue.submit([enc.finish()]);
+    read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    ok(device.poll(wgpu::PollType::wait_indefinitely()));
+    let got: Vec<f32> = ok(read.slice(..).get_mapped_range()).as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let mut worst = 0.0f64;
+    for (p, k) in q.iter().zip(&got) {
+        let want = curvature(&point, f64::from(p[0]), f64::from(p[1]), [1.0, 1e-3]);
+        assert!(want > 0.0, "a doubly curved patch: {want} at {p:?}");
+        let err = (f64::from(*k) - want).abs() / want;
+        worst = worst.max(err);
+        assert!(err < 1e-3, "GPU {k} against CPU {want} at {p:?}");
+    }
+    eprintln!("worst relative difference {worst:.2e}");
+}
+
+/// A rational tensor B-spline's point at `(u, v)` (control point `(i, j)` is `ctrl[j·count[0] + i]`,
+/// homogeneous), by the Cox–de Boor recursion.
+fn nurbs_point(degree: [usize; 2], knots: [&[f64]; 2], count: [usize; 2], ctrl: &[[f64; 4]], u: f64, v: f64) -> [f64; 3] {
+    fn basis(knots: &[f64], p: usize, i: usize, t: f64) -> f64 {
+        if p == 0 {
+            return if knots[i] <= t && t < knots[i + 1] { 1.0 } else { 0.0 };
+        }
+        let ratio = |a: f64, b: f64| if b == 0.0 { 0.0 } else { a / b };
+        ratio(t - knots[i], knots[i + p] - knots[i]) * basis(knots, p - 1, i, t)
+            + ratio(knots[i + p + 1] - t, knots[i + p + 1] - knots[i + 1]) * basis(knots, p - 1, i + 1, t)
+    }
+    let mut h = [0.0; 4];
+    for j in 0..count[1] {
+        let bv = basis(knots[1], degree[1], j, v);
+        for i in 0..count[0] {
+            let w = basis(knots[0], degree[0], i, u) * bv;
+            for (a, c) in h.iter_mut().zip(ctrl[j * count[0] + i]) {
+                *a += w * c;
+            }
+        }
+    }
+    [h[0] / h[3], h[1] / h[3], h[2] / h[3]]
+}
+
+/// The largest principal curvature in magnitude at `(u, v)` from the fundamental forms, with the
+/// partials by central differences of steps `step`.
+fn curvature(point: &dyn Fn(f64, f64) -> [f64; 3], u: f64, v: f64, step: [f64; 2]) -> f64 {
+    let [hu, hv] = step;
+    let at = |du: f64, dv: f64| point(u + du * hu, v + dv * hv);
+    let comb = |terms: &[(f64, [f64; 3])], scale: f64| {
+        let mut out = [0.0; 3];
+        for (k, p) in terms {
+            for (o, x) in out.iter_mut().zip(p) {
+                *o += k * x / scale;
+            }
+        }
+        out
+    };
+    let c = at(0.0, 0.0);
+    let su = comb(&[(1.0, at(1.0, 0.0)), (-1.0, at(-1.0, 0.0))], 2.0 * hu);
+    let sv = comb(&[(1.0, at(0.0, 1.0)), (-1.0, at(0.0, -1.0))], 2.0 * hv);
+    let suu = comb(&[(1.0, at(1.0, 0.0)), (-2.0, c), (1.0, at(-1.0, 0.0))], hu * hu);
+    let svv = comb(&[(1.0, at(0.0, 1.0)), (-2.0, c), (1.0, at(0.0, -1.0))], hv * hv);
+    let suv = comb(&[(1.0, at(1.0, 1.0)), (-1.0, at(1.0, -1.0)), (-1.0, at(-1.0, 1.0)), (1.0, at(-1.0, -1.0))], 4.0 * hu * hv);
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = [su[1] * sv[2] - su[2] * sv[1], su[2] * sv[0] - su[0] * sv[2], su[0] * sv[1] - su[1] * sv[0]];
+    let len = dot(cross, cross).sqrt();
+    let n = cross.map(|x| x / len);
+    let (e, f, g) = (dot(su, su), dot(su, sv), dot(sv, sv));
+    let (l, m, nn) = (dot(suu, n), dot(suv, n), dot(svv, n));
+    let det = e * g - f * f;
+    let gauss = (l * nn - m * m) / det;
+    let mean = (e * nn - 2.0 * f * m + g * l) / (2.0 * det);
+    mean.abs() + (mean * mean - gauss).max(0.0).sqrt()
 }

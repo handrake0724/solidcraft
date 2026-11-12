@@ -2,7 +2,7 @@
 //! (`cad-mesh`, docs/design/kernel-layer.md §3), re-exported here so solidcore's paths keep
 //! naming it; what turning it into another form needs of the kernel stays here.
 
-pub use cad_mesh::{Mesh, MeshBufferLimits};
+pub use cad_mesh::{Mesh, MeshBufferLimits, UNKNOWN_CURVATURE};
 
 /// The triangles of `mesh` as the indexed mesh exchange formats carry: positions and
 /// triangles, no normals, edges or face ids.

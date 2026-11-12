@@ -8,7 +8,7 @@ pub use cad_mesh::TessPlan;
 use solidcore_tess::SurfaceJet as PlanSurfaceJet;
 pub use solidcore_tess::eval::{MAX_EVAL_KNOTS, MAX_EVAL_POINTS, MAX_SPLINE_DEGREE, basis, basis_ders, span_of, uv};
 pub use solidcore_tess::nurbs_derivs;
-pub use solidcore_tess::{EvalCurve, EvalSurface, FacePlan};
+pub use solidcore_tess::{EvalCurve, EvalSurface, FacePlan, UNKNOWN_CURVATURE};
 
 use cad_values::Vec3;
 

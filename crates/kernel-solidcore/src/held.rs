@@ -350,6 +350,8 @@ pub(crate) fn mesh_of(
         smooth_edges: smooth,
         sharp_edges: sharp,
         edge_faces,
+        // A held mesh keeps no curvature: the map reads it from the normals.
+        curvature: Vec::new(),
     })
 }
 

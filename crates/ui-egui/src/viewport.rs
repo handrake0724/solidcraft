@@ -3040,9 +3040,15 @@ impl BodyDraw {
         };
         out.open_body(!self.closed);
         if shaded && !self.on_gpu {
+            // The exact curvature only while it has one value per vertex (see `Mesh::curvature`).
+            let curvature = (m.curvature.len() == m.positions.len()).then_some(&m.curvature);
             let corner = |k: u32| {
                 let i = k as usize;
-                (m.positions.get(i).copied().unwrap_or(Vec3::ZERO).to_f32(), m.normals.get(i).copied().unwrap_or(Vec3::ZERO).to_f32())
+                (
+                    m.positions.get(i).copied().unwrap_or(Vec3::ZERO).to_f32(),
+                    m.normals.get(i).copied().unwrap_or(Vec3::ZERO).to_f32(),
+                    curvature.and_then(|c| c.get(i)).copied().unwrap_or(solidcraft_engine::geom::tess::UNKNOWN_CURVATURE),
+                )
             };
             // Exactly three vertices per triangle, in mesh order: a class change regenerates the
             // runs without touching the vertices (see `reindex_block`).
@@ -3059,7 +3065,7 @@ impl BodyDraw {
                 let [a, b, c] = t.map(corner);
                 match values(t) {
                     Some(v) => out.triangle_values([a.0, b.0, c.0], [a.1, b.1, c.1], v, color(ti), class(ti)),
-                    None => out.triangle([a.0, b.0, c.0], [a.1, b.1, c.1], color(ti), class(ti)),
+                    None => out.triangle_curved([a.0, b.0, c.0], [a.1, b.1, c.1], [a.2, b.2, c.2], color(ti), class(ti)),
                 }
             }
         }
@@ -17610,7 +17616,8 @@ mod tests {
         assert!(scene.trans.is_empty(), "the ground shadow must not trigger order-independent transparency");
         assert_eq!(scene.shadow.len(), 48 * 5 * 3 * crate::gpu::TRI_SIZE, "all shadow rings are retained");
         let shadow_alpha = |v: &[u8]| {
-            let i = u32::from_le_bytes(v.get(24..28)?.try_into().ok()?);
+            let at = solidcraft_viewport_gpu::view::TRI_COLOR_AT;
+            let i = u32::from_le_bytes(v.get(at..at + 4)?.try_into().ok()?);
             scene.palette.get(crate::gpu::PaletteIndex(i)).map(|c| c[3])
         };
         assert!(scene.shadow.as_chunks::<{ crate::gpu::TRI_SIZE }>().0.iter().any(|v| shadow_alpha(v).is_some_and(|a| a > 0)));
@@ -28139,17 +28146,15 @@ mod grid_plane_tests {
     fn a_hidden_construction_item_lights_up_for_its_browser_or_history_row() {
         let mut h = crate::scenario::Harness::new();
         let t = Tokens::get();
-        // How many records of the highlight are drawn in `colour`. Plane triangles and lines are
-        // 32 bytes each with the palette index at 24: the bytes alone hold only an index, so the
-        // colour is read through the palette.
+        // How many records of the highlight are drawn in `colour`. Plane triangles (`TRI_SIZE`
+        // bytes) and lines (`LINE_SIZE`) hold the palette index at 24: the bytes alone hold only
+        // an index, so the colour is read through the palette.
         let count = |app: &SolveApp, colour: Color32| {
             let s = build_highlight(app);
-            [&s.xray, &s.guide_trans, &s.guide_lines, &s.lines, &s.overlay]
-                .into_iter()
-                .flat_map(|b| b.as_chunks::<32>().0.iter())
-                .filter_map(|r| s.palette.get(crate::gpu::PaletteIndex(u32::from_le_bytes(r.get(24..28)?.try_into().ok()?))))
-                .filter(|c| *c == c4(colour))
-                .count()
+            let index = |r: &[u8], at: usize| Some(crate::gpu::PaletteIndex(u32::from_le_bytes(r.get(at..at + 4)?.try_into().ok()?)));
+            let tris = [&s.xray, &s.guide_trans].into_iter().flat_map(|b| b.chunks_exact(crate::gpu::TRI_SIZE)).filter_map(|r| index(r, 24));
+            let lines = [&s.guide_lines, &s.lines, &s.overlay].into_iter().flat_map(|b| b.chunks_exact(crate::gpu::LINE_SIZE)).filter_map(|r| index(r, 24));
+            tris.chain(lines).filter_map(|i| s.palette.get(i)).filter(|c| *c == c4(colour)).count()
         };
         // A lit plane's fill, and a lit construction axis or point.
         let lit = |app: &SolveApp| (count(app, t.origin_plane_hover), count(app, t.sel_edge));

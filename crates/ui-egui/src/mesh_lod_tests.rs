@@ -213,7 +213,7 @@ fn a_level_of_a_smooth_mesh_is_lit_smoothly() {
     for (tris, error) in &levels {
         assert!(!tris.flat, "error {error}");
         for tri in tris.corners() {
-            for (p, n) in tri {
+            for (p, n, _) in tri {
                 // The sphere is centred on the origin: its outward normal is the point's direction.
                 let length = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
                 let along = (n[0] * p[0] + n[1] * p[1] + n[2] * p[2]) / length;

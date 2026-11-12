@@ -5527,7 +5527,7 @@ fn delete_face_dialog_marks_and_names_the_floor_a_blind_holes_wall_takes() {
     let built = crate::preview::compute(&h.app.session, &commands, colors).unwrap();
     let mut scene = built.scene;
     let lost = scene.color(colors.lost);
-    let records: Vec<&[u8]> = scene.xray.chunks(32).collect();
+    let records: Vec<&[u8]> = scene.xray.chunks(crate::gpu::TRI_SIZE).collect();
     assert_eq!(records.len(), 3 * floor_tris);
     assert!(records.iter().all(|r| r[24..28] == lost.0.to_le_bytes()));
 
