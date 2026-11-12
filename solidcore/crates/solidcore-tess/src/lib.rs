@@ -53,7 +53,7 @@ pub mod weld_symbol;
 pub use curve::curve_points;
 pub use iso::MAX_ISOPARMS;
 pub use iso::isoparms;
-pub use mesh::Mesh;
+pub use mesh::{Mesh, UNKNOWN_CURVATURE};
 pub use mesher::MAX_ANGLE_BOUNDARY;
 pub use mesher::plan;
 pub use par::guarded;

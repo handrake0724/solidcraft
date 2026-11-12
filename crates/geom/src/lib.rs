@@ -52,7 +52,7 @@ pub mod table;
 /// `solidcore_tess::eval`), under their old path.
 pub mod tess {
     pub use solidcore_tess::eval::{MAX_EVAL_KNOTS, MAX_EVAL_POINTS, MAX_SPLINE_DEGREE, basis, basis_ders, span_of, uv};
-    pub use solidcore_tess::{EvalCurve, EvalSurface, FacePlan, TessPlan};
+    pub use solidcore_tess::{EvalCurve, EvalSurface, FacePlan, TessPlan, UNKNOWN_CURVATURE};
 
     use solidcore_record::Vec3;
 

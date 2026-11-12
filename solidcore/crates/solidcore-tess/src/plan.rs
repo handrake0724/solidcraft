@@ -69,6 +69,8 @@ enum EvaluatedFace {
     Ok {
         positions: Vec<Vec3>,
         normals: Vec<Vec3>,
+        /// Each node's exact curvature for the curvature map ([`Mesh::curvature`]).
+        curvature: Vec<f32>,
         triangles: Option<Vec<[u32; 3]>>,
     },
     Refused(crate::RefusedFace),
@@ -84,6 +86,46 @@ pub(crate) struct FaceNodes {
     pub(crate) kernel: Option<solidcore::eval::EvalSurface>,
     /// The first node the kernel's evaluator refuses, and why.
     pub(crate) failure: Option<String>,
+}
+
+/// Most rings of neighbours an unknown curvature is filled from ([`fill_curvature`]); past
+/// them it stays unknown.
+const FILL_RINGS: usize = 4;
+
+/// Each unknown curvature (a singular point's: a pole has no tangent plane to bend from) as the
+/// mean of the known ones of the vertices it shares a triangle with, ring by ring out from the
+/// known ones: the map then shades a pole's triangles as their other corners are, not from how
+/// their normals turn on screen.
+fn fill_curvature(curvature: &mut [f32], triangles: &[[u32; 3]]) {
+    let known = |c: f32| c >= 0.0;
+    for _ in 0..FILL_RINGS {
+        let mut sum = vec![(0.0f64, 0usize); curvature.len()];
+        for t in triangles {
+            for &i in t {
+                for &j in t {
+                    if let (Some(&ci), Some(&cj), Some(acc)) = (
+                        curvature.get(i as usize),
+                        curvature.get(j as usize),
+                        sum.get_mut(i as usize),
+                    ) && !known(ci)
+                        && known(cj)
+                    {
+                        *acc = (acc.0 + f64::from(cj), acc.1 + 1);
+                    }
+                }
+            }
+        }
+        let mut filled = false;
+        for (c, (total, n)) in curvature.iter_mut().zip(sum) {
+            if !known(*c) && n > 0 {
+                *c = (total / n as f64) as f32;
+                filled = true;
+            }
+        }
+        if !filled {
+            break;
+        }
+    }
 }
 
 impl TessPlan {
@@ -181,6 +223,16 @@ impl TessPlan {
                 reason,
             });
         }
+        // Each node's exact curvature for the curvature map, unknown at a singular point.
+        let mut curvature: Vec<f32> = f
+            .uv
+            .iter()
+            .map(|uv| {
+                surface
+                    .and_then(|s| s.curvature(uv[0], uv[1]))
+                    .map_or(crate::UNKNOWN_CURVATURE, |k| k as f32)
+            })
+            .collect();
         // At the poles of higher order the plan names: one copy per triangle with its limit
         // normal, or the mean of the triangles' normals, by the kernel's evaluator.
         let mut triangles = None;
@@ -194,9 +246,9 @@ impl TessPlan {
                 .filter(|&k| k < f.fixed.len())
                 .collect();
             let k = kernel.get_or_insert_with(|| crate::mesher::poles::kernel_form(s));
-            match crate::pole::apply(k, f, &at_poles, positions, normals) {
-                Ok((p, n, t)) => {
-                    (positions, normals) = (p, n);
+            match crate::pole::apply(k, f, &at_poles, positions, normals, curvature) {
+                Ok((p, n, c, t)) => {
+                    (positions, normals, curvature) = (p, n, c);
                     triangles = Some(t);
                 }
                 // A normal the rule cannot give refuses the face, nothing substituted.
@@ -208,9 +260,12 @@ impl TessPlan {
                 }
             }
         }
+        curvature.resize(positions.len(), crate::UNKNOWN_CURVATURE);
+        fill_curvature(&mut curvature, triangles.as_deref().unwrap_or(&f.triangles));
         EvaluatedFace::Ok {
             positions,
             normals,
+            curvature,
             triangles,
         }
     }
@@ -254,16 +309,18 @@ impl TessPlan {
         let mut out = Mesh::default();
         let _ = out.positions.try_reserve_exact(total_verts);
         let _ = out.normals.try_reserve_exact(total_verts);
+        let _ = out.curvature.try_reserve_exact(total_verts);
         let _ = out.triangles.try_reserve_exact(total_tris);
         let _ = out.tri_face.try_reserve_exact(total_tris);
         let mut refused = Vec::new();
         for (f, res) in self.faces.iter().zip(evaluated) {
-            let (positions, normals, triangles) = match res {
+            let (positions, normals, curvature, triangles) = match res {
                 Ok(EvaluatedFace::Ok {
                     positions,
                     normals,
+                    curvature,
                     triangles,
-                }) => (positions, normals, triangles),
+                }) => (positions, normals, curvature, triangles),
                 Ok(EvaluatedFace::Refused(r)) => {
                     refused.push(r);
                     continue;
@@ -292,6 +349,7 @@ impl TessPlan {
             }
             out.positions.extend(positions);
             out.normals.extend(normals);
+            out.curvature.extend(curvature);
             let tris = triangles.as_deref().unwrap_or(&f.triangles);
             for t in tris {
                 if t.iter().all(|&i| (i as usize) < nodes) {

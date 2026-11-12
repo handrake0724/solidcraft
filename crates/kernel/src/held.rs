@@ -127,6 +127,8 @@ pub(crate) fn mesh_of(m: solidcraft_kernel_api::HeldMesh, faces: Option<usize>) 
         smooth_edges: vec![false; count],
         sharp_edges: vec![false; count],
         edge_faces,
+        // A held mesh keeps no curvature: the map reads it from the normals.
+        curvature: Vec::new(),
     })
 }
 
