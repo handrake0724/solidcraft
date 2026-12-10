@@ -2588,6 +2588,41 @@ fn pole_caps(
     Ok(caps)
 }
 
+/// The sides of a face's loops (`uvs` in `ranges`) that run straight from one pole of the surface
+/// to another pole at a different point, with no node between them: a half disc written as a
+/// ruled patch whose both ends collapse, closed by its diameter. Each pole's free parameter is
+/// taken from its neighbours ([`polygons`]), and here a neighbour is the other pole, whose value is
+/// free too: the polygon then crosses the face instead of running along the side, and the pole's
+/// copy can land on the line its ring takes, leaving its fan no area. Each such side, to be split
+/// at its middle on its edge, so the next plan has a node of the side's own between the poles.
+fn pole_to_pole(
+    s: &poles::Face,
+    uvs: &[[f64; 2]],
+    fixed: &[Vec3],
+    ranges: &[std::ops::Range<usize>],
+    reach: f64,
+) -> Vec<SplitSide> {
+    let exact = |k: usize| uvs.get(k).is_some_and(|q| (0..2).any(|d| s.pole(*q, d, 0.0)));
+    let mut out = Vec::new();
+    for r in ranges {
+        let n = r.len();
+        for k in 0..n {
+            let (i, j) = (r.start + k, r.start + (k + 1) % n);
+            let (Some(&a), Some(&b)) = (fixed.get(i), fixed.get(j)) else {
+                continue;
+            };
+            if i != j && exact(i) && exact(j) && a.dist(b) > reach {
+                out.push(SplitSide {
+                    from: a,
+                    to: b,
+                    at: vec![0.5],
+                });
+            }
+        }
+    }
+    out
+}
+
 /// How much wider than the spec's angle a fan's angle at the pole is planned in the tangent
 /// plane: on a curved surface the ring's nodes lean away from it, so the angle in 3D is a little
 /// less ([`cap_ring`] checks it in 3D).
@@ -3216,6 +3251,10 @@ fn plan_face(
         // chords off the surface by more than the tolerance at the fan's angle: the edges take
         // nodes at the ring's reach first, and the face is planned again ([`plan_at`]).
         if shape.sides == Sides::Split {
+            let between = pole_to_pole(s, &uvs, &fixed, &ranges, reach);
+            if !between.is_empty() {
+                return Ok(Planned::Split(between));
+            }
             let far: Vec<SplitSide> = caps
                 .iter()
                 .map(|cap| {

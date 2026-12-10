@@ -972,6 +972,70 @@ fn a_cusp_at_a_pole_is_fanned_on_the_mesh_path() {
     }
 }
 
+/// A half disc written as a ruled patch from its arc (u = 0) to its diameter (u = 1), both ends
+/// of v collapsing where arc and diameter meet (a ship's propeller boss end), closed by the
+/// diameter as one straight side from pole to pole. Each pole took its free parameter from the
+/// other pole's free value, so one pole's copy landed on the arc's line, which its ring takes: the
+/// mesh path refused the face with "a pole's cap cannot be fanned in (u, v)". The side between
+/// the poles is split first, and with its middle node the face is fanned and meshed.
+#[test]
+fn a_half_disc_closed_from_pole_to_pole_splits_the_side_then_meshes() {
+    // Along v, each with u from the arc to the diameter.
+    let ctrl = vec![
+        [0.0, 0.0, -1.0, 1.0],
+        [0.0, 0.0, -1.0, 1.0],
+        [0.0, 2.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0],
+    ];
+    let s = EvalSurface::nurbs([1, 2], [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]], [2, 3], ctrl);
+    let face = poles::Face::new(s.clone(), 0.0);
+    let at = |q: [f64; 2]| s.derivs(q[0], q[1]).expect("evaluates").0;
+    // From pole A (v = 0) along the diameter to pole B (v = 1), then down the arc. Each pole as
+    // projected, its free u the far end's.
+    let looped = |mid: bool| {
+        let mut uv = vec![[1.0, 0.0]];
+        if mid {
+            uv.push([1.0, 0.5]);
+        }
+        uv.push([0.0, 1.0]);
+        uv.extend((1..8).rev().map(|k| [0.0, f64::from(k) / 8.0]));
+        let pts: Vec<Vec3> = uv.iter().map(|q| at(*q)).collect();
+        seam::Loop { uv, pts }
+    };
+    let rules = size::Rules::new(0.01, 22.9, None);
+    let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
+    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Split, planar: Planar::Shaped };
+    let plan = |l: &seam::Loop| {
+        let mut stats = PlanStats::default();
+        plan_face(40, "spline", &face, std::slice::from_ref(l), &rules, (h, speed), 1e-6, &mut stats, Lenient::No, Purpose::Mesh(shape))
+    };
+    match plan(&looped(false)) {
+        Ok(Planned::Split(sides)) => {
+            let (a, b) = (at([1.0, 0.0]), at([0.0, 1.0]));
+            assert!(
+                sides.iter().any(|side| side.from.dist(a) < 1e-9 && side.to.dist(b) < 1e-9 && side.at == vec![0.5]),
+                "the diameter is split at its middle"
+            );
+        }
+        Ok(Planned::Face(_)) => panic!("planned without a node between the poles"),
+        Err(why) => panic!("refused instead of split: {why:?}"),
+    }
+    // With the diameter's middle node the poles take their free value from it: the face is
+    // planned (or its rings ask nodes nearer the poles, as any cap's may), never refused, and
+    // the diameter is not asked again.
+    let (a, b) = (at([1.0, 0.0]), at([0.0, 1.0]));
+    match plan(&looped(true)) {
+        Ok(Planned::Face(fp)) => assert!(!fp.triangles.is_empty()),
+        Ok(Planned::Split(sides)) => assert!(
+            !sides.iter().any(|side| side.from.dist(a) < 1e-9 && side.to.dist(b) < 1e-9),
+            "the diameter is asked again"
+        ),
+        Err(why) => panic!("refused with the diameter's middle node: {why:?}"),
+    }
+}
+
 /// A sliver face narrower than the reach all along (a degree 1 patch 5.6 mm long and 0.0002 mm
 /// wide, cut along its diagonal: a triangle, #20167) has every boundary node at a collapsed
 /// line, though its loop is no point. The mesh path (with its sides kept whole, as the planner
